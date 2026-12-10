@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+.container {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  height: 150px;
+  background: lightgray;
+}
+.box {
+  background: blue;
+  color: white;
+  padding: 20px;
+}
+</style>
+</head>
+<body>
+
+<h2>Swap Items</h2>
+
+<div class="container" id="container">
+  <div class="box">Item 1</div>
+  <div class="box">Item 2</div>
+  <div class="box">Item 3</div>
+</div>
+<br>
+
+<button onclick="swapItems()">Swap Items</button>
+
+<script>
+function swapItems() {
+  let container = document.getElementById("container");
+  let items = container.children;
+
+  container.insertBefore(items[2], items[0]);
+}
+</script>
+</body>
+</html>
