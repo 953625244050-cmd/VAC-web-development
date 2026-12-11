@@ -1,0 +1,277 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+const COLORS = [
+  'rgba(244, 114, 182, 0.70)', // Pink
+  'rgba(192, 132, 252, 0.70)', // Purple
+  'rgba(96, 165, 250, 0.70)',  // Sky Blue
+  'rgba(52, 211, 153, 0.70)',  // Mint
+  'rgba(251, 191, 36, 0.65)'   // Gold
+];
+
+const MIN_RADIUS = 8;    // Minimum size before bubbles stop splitting
+const MAX_BUBBLES = 180; // Safety cap for smooth 60fps animation
+
+export default function App() {
+  const canvasRef = useRef(null);
+  const bubblesRef = useRef([]);
+  const [liveCount, setLiveCount] = useState(1);
+  const [divisions, setDivisions] = useState(0);
+  const [soundOn, setSoundOn] = useState(true);
+
+  const playSplitSound = () => {
+    if (!soundOn) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.06);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.06);
+    } catch (e) {
+      // Ignore if blocked before first click
+    }
+  };
+
+  // Start with strictly 1 giant bubble in the center
+  const initSingleBubble = (width, height) => {
+    const speed = 3;
+    const angle = (Math.random() * 0.6 + 0.2) * Math.PI * 2; // Diagonal angle so it hits walls cleanly
+    bubblesRef.current = [
+      {
+        x: width / 2,
+        y: height / 2,
+        radius: 65,
+        dx: Math.cos(angle) * speed,
+        dy: Math.sin(angle) * speed,
+        color: COLORS[0],
+        cooldown: 0,
+      },
+    ];
+    setLiveCount(1);
+    setDivisions(0);
+  };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    let animationFrameId;
+
+    const resizeCanvas = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resizeCanvas();
+    initSingleBubble(canvas.width, canvas.height);
+    window.addEventListener('resize', resizeCanvas);
+
+    const drawBubble = (b) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+      ctx.fillStyle = b.color;
+      ctx.fill();
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.stroke();
+
+      // Glossy highlight
+      ctx.beginPath();
+      ctx.arc(
+        b.x - b.radius * 0.32,
+        b.y - b.radius * 0.32,
+        b.radius * 0.22,
+        0,
+        Math.PI * 2
+      );
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const animate = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const nextBubbles = [];
+      let newSplitsThisFrame = 0;
+
+      for (let i = 0; i < bubblesRef.current.length; i++) {
+        const b = bubblesRef.current[i];
+        if (b.cooldown > 0) b.cooldown -= 1;
+
+        b.x += b.dx;
+        b.y += b.dy;
+
+        let hitWall = false;
+
+        // Left & Right wall collision
+        if (b.x - b.radius <= 0) {
+          b.x = b.radius + 1;
+          b.dx = Math.abs(b.dx);
+          hitWall = true;
+        } else if (b.x + b.radius >= canvas.width) {
+          b.x = canvas.width - b.radius - 1;
+          b.dx = -Math.abs(b.dx);
+          hitWall = true;
+        }
+
+        // Top & Bottom wall collision
+        if (b.y - b.radius <= 0) {
+          b.y = b.radius + 1;
+          b.dy = Math.abs(b.dy);
+          hitWall = true;
+        } else if (b.y + b.radius >= canvas.height) {
+          b.y = canvas.height - b.radius - 1;
+          b.dy = -Math.abs(b.dy);
+          hitWall = true;
+        }
+
+        // Divide 1 bubble into 2 smaller bubbles on wall contact
+        const canSplit =
+          hitWall &&
+          b.cooldown === 0 &&
+          b.radius * 0.75 >= MIN_RADIUS &&
+          nextBubbles.length + (bubblesRef.current.length - i) < MAX_BUBBLES;
+
+        if (canSplit) {
+          const childRadius = b.radius * 0.75;
+          const speed = Math.hypot(b.dx, b.dy) * 1.04;
+          const baseAngle = Math.atan2(b.dy, b.dx);
+
+          // Twin 1
+          nextBubbles.push({
+            x: b.x,
+            y: b.y,
+            radius: childRadius,
+            dx: Math.cos(baseAngle - 0.45) * speed,
+            dy: Math.sin(baseAngle - 0.45) * speed,
+            color: b.color,
+            cooldown: 18,
+          });
+
+          // Twin 2
+          nextBubbles.push({
+            x: b.x,
+            y: b.y,
+            radius: childRadius,
+            dx: Math.cos(baseAngle + 0.45) * speed,
+            dy: Math.sin(baseAngle + 0.45) * speed,
+            color: COLORS[Math.floor(Math.random() * COLORS.length)],
+            cooldown: 18,
+          });
+
+          newSplitsThisFrame += 1;
+        } else {
+          nextBubbles.push(b);
+        }
+      }
+
+      if (newSplitsThisFrame > 0) {
+        setDivisions((prev) => prev + newSplitsThisFrame);
+        setLiveCount(nextBubbles.length);
+        playSplitSound();
+      }
+
+      bubblesRef.current = nextBubbles;
+      bubblesRef.current.forEach(drawBubble);
+
+      animationFrameId = requestAnimationFrame(animate);
+    };
+
+    animate();
+
+    return () => {
+      cancelAnimationFrame(animationFrameId);
+      window.removeEventListener('resize', resizeCanvas);
+    };
+  }, [soundOn]);
+
+  return (
+    <div style={styles.wrapper}>
+      <canvas ref={canvasRef} style={styles.canvas} />
+
+      <div style={styles.hud}>
+        <span style={styles.badge}>🫧 Single-Origin Bubble</span>
+        <span>Bubbles: <strong>{liveCount}</strong></span>
+        <span>Wall Splits: <strong>{divisions}</strong></span>
+        <button
+          style={styles.btn}
+          onClick={() => setSoundOn(!soundOn)}
+        >
+          {soundOn ? '🔊 Sound' : '🔇 Muted'}
+        </button>
+        <button
+          style={styles.resetBtn}
+          onClick={() => {
+            const canvas = canvasRef.current;
+            if (canvas) initSingleBubble(canvas.width, canvas.height);
+          }}
+        >
+          ↻ Restart (1 Bubble)
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const styles = {
+  wrapper: {
+    position: 'relative',
+    width: '100vw',
+    height: '100vh',
+    overflow: 'hidden',
+    background: 'radial-gradient(circle at center, #2e1065 0%, #0f172a 75%, #020617 100%)',
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+  },
+  canvas: {
+    display: 'block',
+  },
+  hud: {
+    position: 'absolute',
+    bottom: '20px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    backdropFilter: 'blur(10px)',
+    border: '1px solid rgba(255, 255, 255, 0.25)',
+    padding: '10px 20px',
+    borderRadius: '30px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '16px',
+    color: '#f8fafc',
+    fontSize: '13px',
+    whiteSpace: 'nowrap',
+  },
+  badge: {
+    fontWeight: '700',
+    color: '#f472b6',
+  },
+  btn: {
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    color: '#fff',
+    border: '1px solid rgba(255,255,255,0.25)',
+    padding: '5px 12px',
+    borderRadius: '16px',
+    cursor: 'pointer',
+    fontSize: '12px',
+    fontWeight: '600',
+  },
+  resetBtn: {
+    backgroundColor: '#ec4899',
+    color: '#fff',
+    border: 'none',
+    padding: '6px 14px',
+    borderRadius: '16px',
+    cursor: 'pointer',
+    fontSize: '12px',
+    fontWeight: '700',
+  },
+};
