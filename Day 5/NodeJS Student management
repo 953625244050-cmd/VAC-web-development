@@ -1,0 +1,198 @@
+const http = require('http');
+
+let students = [
+    { id: 1, name: 'Arun', dept: 'CSE' },
+    { id: 2, name: 'Priya', dept: 'IT' }
+];
+
+const server = http.createServer((req, res) => {
+
+    res.setHeader('Content-Type', 'text/html');
+
+    // Home Page
+    if (req.url === '/') {
+        res.end(`
+            <html>
+            <head>
+                <title>Student Management</title>
+                <style>
+                    body {
+                        font-family: Arial;
+                        background: #eaf2f8;
+                        text-align: center;
+                        padding: 30px;
+                    }
+                    .box {
+                        background: white;
+                        padding: 25px;
+                        border-radius: 12px;
+                        max-width: 600px;
+                        margin: auto;
+                    }
+                    input, button {
+                        padding: 10px;
+                        margin: 5px;
+                    }
+                    button {
+                        background: #2471a3;
+                        color: white;
+                        border: none;
+                        cursor: pointer;
+                    }
+                    table {
+                        margin: 20px auto;
+                        width: 100%;
+                        border-collapse: collapse;
+                    }
+                    th, td {
+                        border: 1px solid #ccc;
+                        padding: 10px;
+                    }
+                    th {
+                        background: #2471a3;
+                        color: white;
+                    }
+                </style>
+            </head>
+            <body>
+                <div class="box">
+                    <h1>Student Management System</h1>
+
+                    <h3>Add Student</h3>
+
+                    <input id="name" placeholder="Student Name">
+                    <input id="dept" placeholder="Department">
+
+                    <button onclick="addStudent()">
+                        Add Student
+                    </button>
+
+                    <h3>Student Details</h3>
+
+                    <input id="search"
+                    placeholder="Search Name"
+                    oninput="loadStudents()">
+
+                    <div id="data"></div>
+
+                    <script>
+                        async function loadStudents() {
+                            let res = await fetch('/students');
+                            let data = await res.json();
+
+                            let search = document.getElementById('search')
+                                .value.toLowerCase();
+
+                            data = data.filter(s =>
+                                s.name.toLowerCase().includes(search)
+                            );
+
+                            let html = '<table><tr><th>ID</th><th>Name</th><th>Department</th><th>Action</th></tr>';
+
+                            data.forEach(s => {
+                                html += '<tr><td>' + s.id +
+                                '</td><td>' + s.name +
+                                '</td><td>' + s.dept +
+                                '</td><td><button onclick="deleteStudent(' +
+                                s.id + ')">Delete</button></td></tr>';
+                            });
+
+                            html += '</table>';
+                            document.getElementById('data').innerHTML = html;
+                        }
+
+                        async function addStudent() {
+                            let name = document.getElementById('name').value.trim();
+                            let dept = document.getElementById('dept').value.trim();
+
+                            if (!name || !dept) {
+                                alert('Enter all details!');
+                                return;
+                            }
+
+                            let res = await fetch('/add', {
+                                method: 'POST',
+                                headers: {'Content-Type': 'application/json'},
+                                body: JSON.stringify({name, dept})
+                            });
+
+                            let result = await res.json();
+                            alert(result.message);
+
+                            document.getElementById('name').value = '';
+                            document.getElementById('dept').value = '';
+
+                            loadStudents();
+                        }
+
+                        async function deleteStudent(id) {
+                            let res = await fetch('/delete/' + id, {
+                                method: 'DELETE'
+                            });
+
+                            let result = await res.json();
+                            alert(result.message);
+                            loadStudents();
+                        }
+
+                        loadStudents();
+                    </script>
+                </div>
+            </body>
+            </html>
+        `);
+    }
+
+    // View Students
+    else if (req.url === '/students') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(students));
+    }
+
+    // Add Student
+    else if (req.url === '/add' && req.method === 'POST') {
+        let body = '';
+
+        req.on('data', chunk => body += chunk);
+
+        req.on('end', () => {
+            let student = JSON.parse(body);
+
+            students.push({
+                id: students.length
+                    ? Math.max(...students.map(s => s.id)) + 1
+                    : 1,
+                name: student.name,
+                dept: student.dept
+            });
+
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({
+                message: 'Student Added Successfully!'
+            }));
+        });
+    }
+
+    // Delete Student
+    else if (req.url.startsWith('/delete/')) {
+        let id = Number(req.url.split('/')[2]);
+
+        students = students.filter(s => s.id !== id);
+
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({
+            message: 'Student Deleted Successfully!'
+        }));
+    }
+
+    else {
+        res.statusCode = 404;
+        res.end('Page Not Found');
+    }
+
+});
+
+server.listen(3000, () => {
+    console.log('Student Management System Started!');
+    console.log('Server running on port 3000');
+});
