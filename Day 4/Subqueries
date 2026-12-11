@@ -1,0 +1,60 @@
+CREATE TABLE Students (
+    Student_ID INT PRIMARY KEY,
+    Student_Name VARCHAR(30),
+    Dept_ID INT,
+    Marks INT,
+    City VARCHAR(30)
+);
+INSERT INTO Students VALUES
+(101, 'Arun', 10, 85, 'Chennai'),
+(102, 'Bala', 20, 65, 'Madurai'),
+(103, 'Charan', 10, 90, 'Coimbatore'),
+(104, 'Divya', 30, 75, 'Chennai'),
+(105, 'Ezhil', NULL, 55, 'Rajapalayam'),
+(106, 'Gokul', 20, 95, 'Madurai');
+CREATE TABLE Departments (
+    Dept_ID INT PRIMARY KEY,
+    Dept_Name VARCHAR(30),
+    HOD_Name VARCHAR(30)
+);
+INSERT INTO Departments VALUES
+(10, 'CSE', 'Ramesh'),
+(20, 'ECE', 'Kumar'),
+(30, 'CSBS', 'Suresh'),
+(40, 'Mechanical', 'Raj');
+
+-- Students scoring above average marks
+SELECT *
+FROM Students
+WHERE Marks > (SELECT AVG(Marks) FROM Students);
+
+-- Student who scored highest marks
+SELECT *
+FROM Students
+WHERE Marks = (SELECT MAX(Marks) FROM Students);
+
+-- Students belonging to CSE department
+SELECT Student_Name
+FROM Students
+WHERE Dept_ID IN (
+    SELECT Dept_ID
+    FROM Departments
+    WHERE Dept_Name = 'CSE'
+);
+
+-- Students scoring more than Bala
+SELECT Student_Name
+FROM Students
+WHERE Marks > (
+    SELECT Marks
+    FROM Students
+    WHERE Student_Name = 'Bala'
+);
+
+-- Departments having at least one student
+SELECT Dept_Name
+FROM Departments
+WHERE Dept_ID IN (
+    SELECT Dept_ID
+    FROM Students
+);
