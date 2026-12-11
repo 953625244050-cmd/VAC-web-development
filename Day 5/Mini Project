@@ -1,0 +1,587 @@
+import React, { useState, useEffect, useRef } from "react";
+
+/* ---------- SOUND ENGINE (Web Audio, no files needed) ---------- */
+let ctx = null;
+const getCtx = () => {
+  try {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") ctx.resume();
+    return ctx;
+  } catch (e) {
+    return null;
+  }
+};
+
+const tone = (freq, dur = 0.15, type = "sine", delay = 0, vol = 0.1, slideTo) => {
+  const a = getCtx();
+  if (!a) return;
+  const t = a.currentTime + delay;
+  const o = a.createOscillator();
+  const g = a.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g);
+  g.connect(a.destination);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+};
+
+const noise = (dur = 0.08, delay = 0, vol = 0.15, filterType = "highpass", filterFreq = 3000) => {
+  const a = getCtx();
+  if (!a) return;
+  const t = a.currentTime + delay;
+  const buffer = a.createBuffer(1, Math.floor(a.sampleRate * dur), a.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const src = a.createBufferSource();
+  src.buffer = buffer;
+  const f = a.createBiquadFilter();
+  f.type = filterType;
+  f.frequency.value = filterFreq;
+  const g = a.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f);
+  f.connect(g);
+  g.connect(a.destination);
+  src.start(t);
+};
+
+const sfx = {
+  // move sounds
+  rock: () => {
+    tone(160, 0.25, "sine", 0, 0.25, 40);
+    noise(0.1, 0, 0.1, "lowpass", 400);
+  },
+  paper: () => {
+    noise(0.25, 0, 0.12, "bandpass", 2500);
+    noise(0.15, 0.1, 0.08, "bandpass", 4000);
+  },
+  scissors: () => {
+    // snip-snip ✂️
+    noise(0.06, 0, 0.25, "highpass", 5000);
+    tone(2800, 0.05, "square", 0, 0.04, 1800);
+    noise(0.06, 0.12, 0.25, "highpass", 5000);
+    tone(3200, 0.05, "square", 0.12, 0.04, 2000);
+  },
+  // result sounds
+  win: () => {
+    [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.18, "triangle", i * 0.09, 0.12));
+    tone(1568, 0.3, "sine", 0.4, 0.08);
+  },
+  lose: () => {
+    [400, 340, 280, 200].forEach((f, i) => tone(f, 0.22, "sawtooth", i * 0.13, 0.07));
+  },
+  draw: () => {
+    tone(440, 0.12, "square", 0, 0.05);
+    tone(440, 0.12, "square", 0.16, 0.05);
+  },
+  gameWin: () => {
+    const notes = [523, 659, 784, 1046, 784, 1046, 1318];
+    notes.forEach((f, i) => tone(f, 0.22, "triangle", i * 0.12, 0.13));
+    [1046, 1318, 1568].forEach((f) => tone(f, 0.8, "sine", 0.9, 0.07));
+    for (let i = 0; i < 6; i++) noise(0.05, 0.9 + i * 0.08, 0.1, "highpass", 6000); // clap/sparkle
+  },
+  gameLose: () => {
+    [392, 370, 349, 330, 261].forEach((f, i) => tone(f, 0.35, "sawtooth", i * 0.2, 0.07));
+    tone(80, 0.8, "sine", 1, 0.2, 40);
+  },
+  // star click
+  starBreak: () => {
+    tone(1800, 0.08, "triangle", 0, 0.06, 3200);
+    tone(2600, 0.06, "sine", 0.04, 0.05, 4000);
+    noise(0.07, 0, 0.06, "highpass", 7000);
+  },
+  reset: () => {
+    tone(600, 0.1, "sine", 0, 0.08, 300);
+  }
+};
+
+/* ---------- STAR BURST HELPERS ---------- */
+const STAR_COLORS = ["#fde047", "#facc15", "#f9a8d4", "#a78bfa", "#67e8f9", "#ffffff"];
+let burstId = 0;
+const makeBurst = (x, y) => ({
+  id: burstId++,
+  x,
+  y,
+  stars: Array.from({ length: 12 }, (_, i) => {
+    const angle = (Math.PI * 2 * i) / 12 + Math.random() * 0.5;
+    const dist = 50 + Math.random() * 60;
+    return {
+      dx: Math.cos(angle) * dist,
+      dy: Math.sin(angle) * dist,
+      size: 8 + Math.random() * 10,
+      color: STAR_COLORS[Math.floor(Math.random() * STAR_COLORS.length)],
+      spin: Math.random() * 720 - 360
+    };
+  })
+});
+
+export default function App() {
+  const [dark, setDark] = useState(true);
+  const [player, setPlayer] = useState("");
+  const [bot, setBot] = useState("");
+  const [result, setResult] = useState("Choose your move!");
+  const [wins, setWins] = useState(0);
+  const [losses, setLosses] = useState(0);
+  const [draws, setDraws] = useState(0);
+  const [history, setHistory] = useState([]);
+  const [finished, setFinished] = useState(false);
+  const [celebrate, setCelebrate] = useState(false);
+
+  // star cursor
+  const cursorRef = useRef(null);
+  const [bursts, setBursts] = useState([]);
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    const move = (e) => {
+      if (cursorRef.current) {
+        cursorRef.current.style.opacity = 1;
+        cursorRef.current.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+      }
+    };
+    const down = (e) => {
+      const burst = makeBurst(e.clientX, e.clientY);
+      setBursts((b) => [...b, burst]);
+      setBroken(true);
+      sfx.starBreak();
+      setTimeout(() => setBroken(false), 250);
+      setTimeout(() => setBursts((b) => b.filter((x) => x.id !== burst.id)), 900);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerdown", down);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerdown", down);
+    };
+  }, []);
+
+  const moves = [
+    { name: "Rock", emoji: "🌑" },
+    { name: "Paper", emoji: "📄" },
+    { name: "Scissors", emoji: "✂️" }
+  ];
+
+  const getEmoji = (move) => moves.find((m) => m.name === move)?.emoji || "❔";
+
+  const playGame = (choice) => {
+    if (finished) return;
+
+    const botChoice = moves[Math.floor(Math.random() * 3)].name;
+
+    setPlayer(choice);
+    setBot(botChoice);
+
+    // move sound (rock thud / paper rustle / scissors snip)
+    sfx[choice.toLowerCase()]();
+
+    let outcome;
+    if (choice === botChoice) {
+      outcome = "Draw";
+    } else if (
+      (choice === "Rock" && botChoice === "Scissors") ||
+      (choice === "Paper" && botChoice === "Rock") ||
+      (choice === "Scissors" && botChoice === "Paper")
+    ) {
+      outcome = "Win";
+    } else {
+      outcome = "Lose";
+    }
+
+    let newWins = wins;
+    let newLosses = losses;
+    let newDraws = draws;
+
+    if (outcome === "Win") {
+      newWins++;
+      setWins(newWins);
+      setResult("🎉 You Win!");
+      setTimeout(sfx.win, 350);
+      setCelebrate(true);
+      setTimeout(() => setCelebrate(false), 1200);
+    } else if (outcome === "Lose") {
+      newLosses++;
+      setLosses(newLosses);
+      setResult("🤖 Bot Wins!");
+      setTimeout(sfx.lose, 350);
+    } else {
+      newDraws++;
+      setDraws(newDraws);
+      setResult("🤝 It's a Draw!");
+      setTimeout(sfx.draw, 350);
+    }
+
+    setHistory((old) => [{ player: choice, bot: botChoice, result: outcome }, ...old]);
+
+    if (newWins === 3 || newLosses === 3) {
+      setFinished(true);
+      if (newWins === 3) {
+        setResult("🏆 YOU WON THE GAME!");
+        setTimeout(sfx.gameWin, 900);
+      } else {
+        setResult("🤖 BOT WON THE GAME!");
+        setTimeout(sfx.gameLose, 900);
+      }
+    }
+  };
+
+  const resetGame = () => {
+    setPlayer("");
+    setBot("");
+    setWins(0);
+    setLosses(0);
+    setDraws(0);
+    setHistory([]);
+    setResult("Choose your move!");
+    setFinished(false);
+    setCelebrate(false);
+    sfx.reset();
+  };
+
+  const total = wins + losses + draws;
+  const percentage = total === 0 ? 0 : Math.round((wins / total) * 100);
+
+  const bg = dark ? "#0f172a" : "#eef2ff";
+  const card = dark ? "#1e293b" : "#ffffff";
+  const text = dark ? "#f8fafc" : "#1e293b";
+
+  return (
+    <div
+      style={{
+        minHeight: "100vh",
+        background: bg,
+        color: text,
+        fontFamily: "Arial, sans-serif",
+        padding: "20px",
+        transition: "0.4s"
+      }}
+    >
+      <style>{`
+        * { cursor: none !important; }
+
+        @keyframes bounce {
+          0%, 100% { transform: translateY(0); }
+          50% { transform: translateY(-15px); }
+        }
+        @keyframes glow {
+          0%, 100% { box-shadow: 0 0 5px #8b5cf6; }
+          50% { box-shadow: 0 0 25px #8b5cf6; }
+        }
+        @keyframes starFly {
+          0%   { transform: translate(0, 0) rotate(0deg) scale(1.2); opacity: 1; }
+          100% { transform: translate(var(--dx), var(--dy)) rotate(var(--spin)) scale(0); opacity: 0; }
+        }
+        @keyframes starCrack {
+          0%   { transform: translate(-50%, -50%) scale(1); }
+          40%  { transform: translate(-50%, -50%) scale(1.6) rotate(20deg); }
+          100% { transform: translate(-50%, -50%) scale(0.2) rotate(-30deg); opacity: 0; }
+        }
+
+        button { transition: 0.3s; }
+        button:hover { transform: scale(1.07); }
+        button:disabled { opacity: 0.5; }
+      `}</style>
+
+      {/* STAR CURSOR */}
+      <div
+        ref={cursorRef}
+        style={{
+          position: "fixed",
+          top: 0,
+          left: 0,
+          zIndex: 9999,
+          pointerEvents: "none",
+          opacity: 0
+        }}
+      >
+        <div
+          style={{
+            fontSize: "30px",
+            transform: "translate(-50%, -50%)",
+            filter: "drop-shadow(0 0 8px #facc15)",
+            animation: broken ? "starCrack 0.25s forwards" : "none",
+            userSelect: "none"
+          }}
+        >
+          ⭐
+        </div>
+      </div>
+
+      {/* BROKEN TINY STARS */}
+      {bursts.map((b) => (
+        <div
+          key={b.id}
+          style={{
+            position: "fixed",
+            left: b.x,
+            top: b.y,
+            zIndex: 9998,
+            pointerEvents: "none"
+          }}
+        >
+          {b.stars.map((s, i) => (
+            <span
+              key={i}
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                fontSize: `${s.size}px`,
+                color: s.color,
+                textShadow: `0 0 6px ${s.color}`,
+                "--dx": `${s.dx}px`,
+                "--dy": `${s.dy}px`,
+                "--spin": `${s.spin}deg`,
+                animation: "starFly 0.8s ease-out forwards",
+                userSelect: "none"
+              }}
+            >
+              ★
+            </span>
+          ))}
+        </div>
+      ))}
+
+      {/* HEADER */}
+      <header
+        style={{
+          maxWidth: "700px",
+          margin: "auto",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center"
+        }}
+      >
+        <h2 style={{ color: "#a78bfa" }}>🎮 RPS ARENA</h2>
+
+        <button
+          onClick={() => setDark(!dark)}
+          style={{
+            background: "#8b5cf6",
+            color: "white",
+            padding: "10px 15px",
+            border: "none",
+            borderRadius: "20px"
+          }}
+        >
+          {dark ? "☀️ Light" : "🌙 Dark"}
+        </button>
+      </header>
+
+      {/* GAME CARD */}
+      <div
+        style={{
+          maxWidth: "600px",
+          margin: "30px auto",
+          padding: "25px",
+          background: card,
+          borderRadius: "25px",
+          textAlign: "center",
+          boxShadow: "0 10px 30px rgba(0,0,0,0.2)"
+        }}
+      >
+        <h1>✂️ Rock Paper Scissors</h1>
+
+        <p style={{ color: "#a78bfa" }}>Challenge the Computer Bot!</p>
+
+        <p
+          style={{
+            background: dark ? "#334155" : "#e0e7ff",
+            padding: "10px",
+            borderRadius: "10px"
+          }}
+        >
+          🏆 Best of 5 | First to 3 Wins
+        </p>
+
+        {/* PLAYER VS BOT */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-around",
+            alignItems: "center",
+            margin: "25px 0"
+          }}
+        >
+          <div>
+            <h3>🤵🏻 You</h3>
+            <div style={{ fontSize: "65px", animation: "bounce 1s infinite" }}>
+              {getEmoji(player)}
+            </div>
+            <p>{player || "Waiting..."}</p>
+          </div>
+
+          <h2 style={{ color: "#f43f5e" }}>VS</h2>
+
+          <div>
+            <h3>🤖 Bot</h3>
+            <div style={{ fontSize: "65px", animation: "bounce 1s infinite" }}>
+              {getEmoji(bot)}
+            </div>
+            <p>{bot || "Waiting..."}</p>
+          </div>
+        </div>
+
+        {/* RESULT */}
+        <h2 style={{ color: "#a78bfa" }}>{result}</h2>
+
+        {celebrate && <div style={{ fontSize: "30px" }}>🎉 🎊 ✨ 🥳 🎉</div>}
+
+        <p>Choose your move</p>
+
+        {/* BUTTONS */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "center",
+            gap: "12px",
+            flexWrap: "wrap"
+          }}
+        >
+          {moves.map((move) => (
+            <button
+              key={move.name}
+              disabled={finished}
+              onClick={() => playGame(move.name)}
+              style={{
+                background: "#8b5cf6",
+                color: "white",
+                border: "none",
+                borderRadius: "15px",
+                padding: "15px",
+                width: "100px",
+                animation: "glow 2s infinite"
+              }}
+            >
+              <div style={{ fontSize: "35px" }}>{move.emoji}</div>
+              <strong>{move.name}</strong>
+            </button>
+          ))}
+        </div>
+
+        {/* SCOREBOARD */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-around",
+            background: dark ? "#334155" : "#e0e7ff",
+            borderRadius: "15px",
+            marginTop: "25px",
+            padding: "15px"
+          }}
+        >
+          <div>
+            <h4>Wins</h4>
+            <h2 style={{ color: "#22c55e" }}>{wins}</h2>
+          </div>
+          <div>
+            <h4>Losses</h4>
+            <h2 style={{ color: "#ef4444" }}>{losses}</h2>
+          </div>
+          <div>
+            <h4>Draws</h4>
+            <h2 style={{ color: "#eab308" }}>{draws}</h2>
+          </div>
+        </div>
+
+        {/* WIN PERCENTAGE */}
+        <h4>Win Percentage: {percentage}%</h4>
+
+        <div
+          style={{
+            height: "10px",
+            background: "#475569",
+            borderRadius: "20px",
+            overflow: "hidden"
+          }}
+        >
+          <div
+            style={{
+              width: `${percentage}%`,
+              height: "100%",
+              background: "linear-gradient(90deg,#8b5cf6,#06b6d4)",
+              transition: "0.5s"
+            }}
+          />
+        </div>
+
+        {/* RESET */}
+        <button
+          onClick={resetGame}
+          style={{
+            marginTop: "25px",
+            background: "linear-gradient(135deg,#8b5cf6,#ec4899)",
+            color: "white",
+            border: "none",
+            padding: "12px 25px",
+            borderRadius: "25px",
+            fontWeight: "bold"
+          }}
+        >
+          🔄 Restart Game
+        </button>
+      </div>
+
+      {/* HISTORY */}
+      <div
+        style={{
+          maxWidth: "600px",
+          margin: "auto",
+          background: card,
+          padding: "20px",
+          borderRadius: "20px"
+        }}
+      >
+        <h2 style={{ textAlign: "center" }}>📜 Game History</h2>
+
+        {history.length === 0 ? (
+          <p style={{ textAlign: "center" }}>No games played yet!</p>
+        ) : (
+          history.map((item, index) => (
+            <div
+              key={index}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "8px",
+                padding: "12px",
+                margin: "8px 0",
+                background: dark ? "#334155" : "#e0e7ff",
+                borderRadius: "10px"
+              }}
+            >
+              <span>
+                {getEmoji(item.player)} {item.player}
+              </span>
+              <span>VS</span>
+              <span>
+                {getEmoji(item.bot)} {item.bot}
+              </span>
+              <strong
+                style={{
+                  color:
+                    item.result === "Win"
+                      ? "#22c55e"
+                      : item.result === "Lose"
+                      ? "#ef4444"
+                      : "#eab308"
+                }}
+              >
+                {item.result}
+              </strong>
+            </div>
+          ))
+        )}
+      </div>
+
+      <footer style={{ textAlign: "center", padding: "25px", color: "#a78bfa" }}>
+        Made with ❤️ using React
+      </footer>
+    </div>
+  );
+}
